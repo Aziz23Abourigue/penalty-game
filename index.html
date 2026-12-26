@@ -21,11 +21,11 @@
 <script>
 const c = document.getElementById('c'), x = c.getContext('2d');
 const W = c.width, H = c.height;
-const cols = [100, 180, 260];   // مراكز الأعمدة داخل المرمى
-const rows = [150, 210];        // مراكز الصفوف
+const cols = [100, 180, 260];
+const rows = [150, 210];
 const spot = { x: 180, y: 430 };
 
-let shots, goals, state, target, t, keeperX, keeperTarget, saved, doneAt, msg;
+let shots, goals, state, target, t, keeperX, keeperY, keeperTarget, saved, doneAt, msg;
 
 function restart() {
   shots = 0; goals = 0; state = 'aim';
@@ -40,12 +40,13 @@ c.addEventListener('pointerdown', e => {
   const r = c.getBoundingClientRect();
   const mx = (e.clientX - r.left) * W / r.width;
   const my = (e.clientY - r.top) * H / r.height;
-  if (mx < 60 || mx > 300 || my < 120 || my > 250) return; // خارج المرمى
+  if (mx < 60 || mx > 300 || my < 120 || my > 250) return;
 
   const col = mx < 140 ? 0 : mx < 220 ? 1 : 2;
   const row = my < 180 ? 0 : 1;
   target = { x: cols[col] + (Math.random() * 16 - 8), y: rows[row] + (Math.random() * 10 - 5) };
 
+  // الحارس كيقفز للجهة اللي غادي يحاول يصدّ فيها
   const keeperCol = Math.floor(Math.random() * 3);
   keeperTarget = cols[keeperCol];
   saved = (keeperCol === col) && Math.random() < 0.7;
@@ -72,6 +73,7 @@ function update() {
       state = 'aim'; msg = '';
     }
   }
+  // الحارس كيتحرك بسرعة للجهة المختارة
   keeperX += (keeperTarget - keeperX) * 0.15;
 
   draw();
@@ -81,35 +83,32 @@ function update() {
 }
 
 function draw() {
-  // الملعب
   x.fillStyle = '#2e7d32'; x.fillRect(0, 0, W, H);
   x.strokeStyle = 'rgba(255,255,255,0.4)'; x.lineWidth = 2;
   x.strokeRect(20, 100, 320, 300);
 
-  // المرمى
   x.strokeStyle = '#fff'; x.lineWidth = 6;
   x.strokeRect(60, 120, 240, 130);
   x.lineWidth = 1; x.strokeStyle = 'rgba(255,255,255,0.35)';
   for (let i = 60; i <= 300; i += 15) { x.beginPath(); x.moveTo(i, 120); x.lineTo(i, 250); x.stroke(); }
   for (let j = 120; j <= 250; j += 15) { x.beginPath(); x.moveTo(60, j); x.lineTo(300, j); x.stroke(); }
 
-  // نقطة الضربة
   x.fillStyle = '#fff'; x.beginPath(); x.arc(spot.x, spot.y, 3, 0, Math.PI * 2); x.fill();
 
   // الحارس
   x.fillStyle = '#ffeb3b';
   x.fillRect(keeperX - 22, 215, 44, 35);
 
-  // الكورة
+  // الكورة (بظل خفيف باش تبان فوق الخلفية البيضا)
   let bx = spot.x, by = spot.y, r = 12;
   if (target && (state === 'shoot' || state === 'done' || state === 'end')) {
     bx = spot.x + (target.x - spot.x) * t;
     by = spot.y + (target.y - spot.y) * t;
     r = 12 - 6 * t;
   }
-  x.fillStyle = '#fff'; x.beginPath(); x.arc(bx, by, r, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#fff'; x.strokeStyle = '#111'; x.lineWidth = 2;
+  x.beginPath(); x.arc(bx, by, r, 0, Math.PI * 2); x.fill(); x.stroke();
 
-  // الرسالة
   if (msg) {
     x.fillStyle = '#fff'; x.font = 'bold 28px sans-serif'; x.textAlign = 'center';
     x.fillText(msg, W / 2, 80);
