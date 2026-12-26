@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ركلات الترجيح</title>
+<style>
+  body { margin:0; background:#1b1b1b; color:#fff; font-family:sans-serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; }
+  h2 { margin:12px 0 4px; }
+  #info { font-size:18px; margin-bottom:8px; }
+  canvas { width:100%; max-width:380px; touch-action:none; cursor:pointer; border-radius:12px; }
+  button { margin-top:10px; padding:10px 22px; font-size:16px; border:none; border-radius:8px; background:#2e7d32; color:#fff; cursor:pointer; }
+</style>
+</head>
+<body>
+<h2>ركلات الترجيح ⚽</h2>
+<div id="info"></div>
+<canvas id="c" width="360" height="520"></canvas>
+<button id="again" style="display:none" onclick="restart()">العب مرة أخرى</button>
+
+<script>
+const c = document.getElementById('c'), x = c.getContext('2d');
+const W = c.width, H = c.height;
+const cols = [100, 180, 260];   // مراكز الأعمدة داخل المرمى
+const rows = [150, 210];        // مراكز الصفوف
+const spot = { x: 180, y: 430 };
+
+let shots, goals, state, target, t, keeperX, keeperTarget, saved, doneAt, msg;
+
+function restart() {
+  shots = 0; goals = 0; state = 'aim';
+  t = 0; keeperX = 180; keeperTarget = 180; msg = '';
+  target = null; doneAt = 0;
+  document.getElementById('again').style.display = 'none';
+  update();
+}
+
+c.addEventListener('pointerdown', e => {
+  if (state !== 'aim' || shots >= 5) return;
+  const r = c.getBoundingClientRect();
+  const mx = (e.clientX - r.left) * W / r.width;
+  const my = (e.clientY - r.top) * H / r.height;
+  if (mx < 60 || mx > 300 || my < 120 || my > 250) return; // خارج المرمى
+
+  const col = mx < 140 ? 0 : mx < 220 ? 1 : 2;
+  const row = my < 180 ? 0 : 1;
+  target = { x: cols[col] + (Math.random() * 16 - 8), y: rows[row] + (Math.random() * 10 - 5) };
+
+  const keeperCol = Math.floor(Math.random() * 3);
+  keeperTarget = cols[keeperCol];
+  saved = (keeperCol === col) && Math.random() < 0.7;
+
+  t = 0; state = 'shoot'; msg = '';
+});
+
+function update() {
+  if (state === 'shoot') {
+    t += 0.035;
+    if (t >= 1) {
+      t = 1; state = 'done'; shots++;
+      if (saved) msg = 'تصدّات! 🧤';
+      else { goals++; msg = 'GOAL! ⚽'; }
+      doneAt = Date.now();
+    }
+  }
+  if (state === 'done' && Date.now() - doneAt > 1200) {
+    if (shots >= 5) {
+      state = 'end';
+      msg = `النتيجة: ${goals} / 5`;
+      document.getElementById('again').style.display = 'inline-block';
+    } else {
+      state = 'aim'; msg = '';
+    }
+  }
+  keeperX += (keeperTarget - keeperX) * 0.15;
+
+  draw();
+  document.getElementById('info').textContent =
+    `الضربة ${Math.min(shots + 1, 5)} من 5 | الأهداف: ${goals}`;
+  requestAnimationFrame(update);
+}
+
+function draw() {
+  // الملعب
+  x.fillStyle = '#2e7d32'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = 'rgba(255,255,255,0.4)'; x.lineWidth = 2;
+  x.strokeRect(20, 100, 320, 300);
+
+  // المرمى
+  x.strokeStyle = '#fff'; x.lineWidth = 6;
+  x.strokeRect(60, 120, 240, 130);
+  x.lineWidth = 1; x.strokeStyle = 'rgba(255,255,255,0.35)';
+  for (let i = 60; i <= 300; i += 15) { x.beginPath(); x.moveTo(i, 120); x.lineTo(i, 250); x.stroke(); }
+  for (let j = 120; j <= 250; j += 15) { x.beginPath(); x.moveTo(60, j); x.lineTo(300, j); x.stroke(); }
+
+  // نقطة الضربة
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(spot.x, spot.y, 3, 0, Math.PI * 2); x.fill();
+
+  // الحارس
+  x.fillStyle = '#ffeb3b';
+  x.fillRect(keeperX - 22, 215, 44, 35);
+
+  // الكورة
+  let bx = spot.x, by = spot.y, r = 12;
+  if (target && (state === 'shoot' || state === 'done' || state === 'end')) {
+    bx = spot.x + (target.x - spot.x) * t;
+    by = spot.y + (target.y - spot.y) * t;
+    r = 12 - 6 * t;
+  }
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(bx, by, r, 0, Math.PI * 2); x.fill();
+
+  // الرسالة
+  if (msg) {
+    x.fillStyle = '#fff'; x.font = 'bold 28px sans-serif'; x.textAlign = 'center';
+    x.fillText(msg, W / 2, 80);
+  }
+  if (state === 'aim' && shots < 5) {
+    x.fillStyle = 'rgba(255,255,255,0.8)'; x.font = '15px sans-serif'; x.textAlign = 'center';
+    x.fillText('اضغط فين بغيتي تسدّ', W / 2, 470);
+  }
+}
+
+restart();
+</script>
+</body>
+</html>
