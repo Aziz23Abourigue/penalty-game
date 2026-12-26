@@ -3,183 +3,239 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ركلات الترجيح</title>
+<title>ركلات الترجيح 3D</title>
 <style>
-  body { margin:0; background:#1b1b1b; color:#fff; font-family:sans-serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; }
-  h2 { margin:12px 0 4px; }
-  #info { font-size:18px; margin-bottom:8px; }
-  canvas { width:100%; max-width:380px; touch-action:none; cursor:pointer; border-radius:12px; }
-  button { margin-top:10px; padding:10px 22px; font-size:16px; border:none; border-radius:8px; background:#2e7d32; color:#fff; cursor:pointer; }
+  body { margin:0; background:#111; color:#fff; font-family:sans-serif; overflow:hidden; }
+  #info { position:fixed; top:10px; left:0; right:0; text-align:center; font-size:18px; z-index:2; text-shadow:0 0 4px #000; }
+  #msg { position:fixed; top:45%; left:0; right:0; text-align:center; font-size:34px; font-weight:bold; z-index:2; text-shadow:0 0 6px #000; }
+  #again { position:fixed; bottom:30px; left:50%; transform:translateX(-50%); display:none; padding:12px 24px; font-size:16px; border:none; border-radius:8px; background:#2e7d32; color:#fff; cursor:pointer; z-index:3; }
+  #hint { position:fixed; bottom:12px; left:0; right:0; text-align:center; font-size:14px; opacity:.8; z-index:2; }
 </style>
 </head>
 <body>
-<h2>ركلات الترجيح ⚽</h2>
 <div id="info"></div>
-<canvas id="c" width="360" height="520"></canvas>
-<button id="again" style="display:none" onclick="restart()">العب مرة أخرى</button>
+<div id="msg"></div>
+<div id="hint">اضغط على الملعب فين بغيتي تسدّ</div>
+<button id="again" onclick="restart()">العب مرة أخرى</button>
 
-<script>
-const c = document.getElementById('c'), ctx = c.getContext('2d');
-const W = c.width, H = c.height;
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
 
-const GOAL = { x1: 60, x2: 300, y1: 120, y2: 250 };
-const SPOT = { x: 180, y: 430 };
-const KX = [105, 180, 255];       // أماكن الحارس: يسار، وسط، يمين
-const STAND_Y = 215;              // وقفة الحارس
-const HIGH_Y = 165, LOW_Y = 228;  // الحارس كيقفز لفوق ولا كيغطس لتحت
-const REACTION = 200;             // وقت رد الفعل بالميلي ثانية
-const DIVE_MS = 450;              // مدة الغطسة
-const BALL_MS = 750;              // مدة طيران الكورة
-const AFTER_MS = 1300;            // وقت الانتظار بعد الضربة
+// ---------- المشهد والكاميرا ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(0, 2.2, 7);
+camera.lookAt(0, 1, -11);
 
-let shots, goals, state, msg, shot;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x335533, 1.0));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(5, 10, 5);
+sun.castShadow = true;
+scene.add(sun);
+
+// ---------- الملعب ----------
+const pitch = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 60),
+  new THREE.MeshLambertMaterial({ color: 0x2e7d32 })
+);
+pitch.rotation.x = -Math.PI / 2;
+pitch.receiveShadow = true;
+scene.add(pitch);
+
+// خط الكرة الكبير
+const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const penaltyLine = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), lineMat);
+penaltyLine.scale.set(120, 1, 1);
+penaltyLine.rotation.x = -Math.PI / 2;
+penaltyLine.position.set(0, 0.01, -4);
+scene.add(penaltyLine);
+
+// ---------- المرمى ----------
+const goalW = 7.32, goalH = 2.44, goalZ = -12;
+const postMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const barGeo = new THREE.CylinderGeometry(0.06, 0.06, goalW, 12);
+const postGeo = new THREE.CylinderGeometry(0.06, 0.06, goalH, 12);
+const crossbar = new THREE.Mesh(barGeo, postMat);
+crossbar.rotation.z = Math.PI / 2;
+crossbar.position.set(0, goalH, goalZ);
+scene.add(crossbar);
+for (const sx of [-goalW / 2, goalW / 2]) {
+  const p = new THREE.Mesh(postGeo, postMat);
+  p.position.set(sx, goalH / 2, goalZ);
+  scene.add(p);
+}
+// الشبكة (خطوط بسيطة)
+const netMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 });
+const netPts = [];
+for (let i = 0; i <= 14; i++) {
+  const x = -goalW / 2 + (i * goalW / 14);
+  netPts.push(new THREE.Vector3(x, 0, goalZ), new THREE.Vector3(x, goalH, goalZ - 2));
+}
+for (let j = 0; j <= 6; j++) {
+  const y = j * goalH / 6;
+  netPts.push(new THREE.Vector3(-goalW / 2, y, goalZ), new THREE.Vector3(goalW / 2, y, goalZ));
+  netPts.push(new THREE.Vector3(-goalW / 2, y, goalZ), new THREE.Vector3(-goalW / 2, y, goalZ - 2));
+  netPts.push(new THREE.Vector3(goalW / 2, y, goalZ), new THREE.Vector3(goalW / 2, y, goalZ - 2));
+}
+scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(netPts), netMat));
+
+// ---------- الكورة ----------
+const ballMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.22, 24, 16), ballMat);
+const spot = new THREE.Vector3(0, 0.22, -11);
+ball.position.copy(spot);
+ball.castShadow = true;
+scene.add(ball);
+
+// ---------- الحارس ----------
+const keeper = new THREE.Group();
+const kBody = new THREE.Mesh(
+  new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.28, 0.9, 4, 12) : new THREE.CylinderGeometry(0.28, 0.28, 1.5, 12),
+  new THREE.MeshLambertMaterial({ color: 0xffeb3b })
+);
+kBody.position.y = 1.0;
+kBody.castShadow = true;
+keeper.add(kBody);
+const kHead = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), new THREE.MeshLambertMaterial({ color: 0xf1c27d }));
+kHead.position.y = 1.9;
+keeper.add(kHead);
+keeper.position.set(0, 0, goalZ + 0.4);
+scene.add(keeper);
+
+// ---------- اللاعب (الشكل البسيط اللي كيسدّ) ----------
+const player = new THREE.Group();
+const pBody = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.3, 0.3, 1.4, 12),
+  new THREE.MeshLambertMaterial({ color: 0x1e7b34 })
+);
+pBody.position.y = 0.9;
+player.add(pBody);
+const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshLambertMaterial({ color: 0xf1c27d }));
+pHead.position.y = 1.8;
+player.add(pHead);
+player.position.set(0, 0, -4);
+scene.add(player);
+
+// ---------- منطق اللعب ----------
+let shots = 0, goals = 0, state = 'aim', shot = null, msgTimer = 0;
+const infoEl = document.getElementById('info');
+const msgEl = document.getElementById('msg');
+const againBtn = document.getElementById('again');
+
+function setMsg(t) { msgEl.textContent = t; msgTimer = performance.now(); }
 
 function restart() {
-  shots = 0; goals = 0; state = 'aim'; msg = ''; shot = null;
-  document.getElementById('again').style.display = 'none';
+  shots = 0; goals = 0; state = 'aim'; shot = null;
+  ball.position.copy(spot);
+  keeper.position.x = 0; keeper.rotation.set(0, 0, 0);
+  setMsg('');
+  againBtn.style.display = 'none';
 }
 
-c.addEventListener('pointerdown', e => {
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+const aimPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), goalZ);
+const hitPoint = new THREE.Vector3();
+
+renderer.domElement.addEventListener('pointerdown', e => {
   if (state !== 'aim' || shots >= 5) return;
-  const r = c.getBoundingClientRect();
-  const tx = (e.clientX - r.left) * W / r.width;
-  const ty = (e.clientY - r.top) * H / r.height;
-  if (tx < 20 || tx > 340 || ty < 90 || ty > 330) return;
+  mouse.x = (e.clientX / innerWidth) * 2 - 1;
+  mouse.y = -(e.clientY / innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  if (!raycaster.ray.intersectPlane(aimPlane, hitPoint)) return;
+
+  // نحسب الهدف داخل المرمى بس
+  const tx = THREE.MathUtils.clamp(hitPoint.x, -goalW / 2 - 0.5, goalW / 2 + 0.5);
+  const ty = THREE.MathUtils.clamp(hitPoint.y, 0.2, goalH + 0.5);
   shoot(tx, ty);
 });
 
 function shoot(tx, ty) {
-  const now = performance.now();
-  const shotSide = tx < 140 ? 0 : tx < 220 ? 1 : 2;
-  const shotHigh = ty < 185;
+  const side = tx < -1.2 ? -1 : tx > 1.2 ? 1 : 0;
+  const high = ty > goalH * 0.6;
 
-  // الحارس كيقرا الكورة: 55% مرات كيحاول يدخل للجهة الصحيحة، والباقي كيخمّن
-  const keepSide = Math.random() < 0.55 ? shotSide : Math.floor(Math.random() * 3);
-  const keepHigh = Math.random() < 0.5 ? shotHigh : !shotHigh;
-  const fx = KX[keepSide], fy = keepHigh ? HIGH_Y : LOW_Y;
-
-  // المسافة بين الكورة ويد الحارس
-  const dist = Math.hypot(tx - fx, (ty - fy) * 1.1);
-  const inGoal = tx >= GOAL.x1 && tx <= GOAL.x2 && ty >= GOAL.y1 && ty <= GOAL.y2;
-
+  // الحارس كيقرا الكورة: 55% مرات كيختار الجهة الصحيحة
+  const keepSide = Math.random() < 0.55 ? side : [-1, 0, 1][Math.floor(Math.random() * 3)];
+  const inGoal = Math.abs(tx) <= goalW / 2 && ty <= goalH;
+  const dist = Math.hypot(tx - keepSide * 2.2, (ty - (high ? 1.9 : 0.8)) * 0.8);
   let saved = false;
-  if (inGoal && dist < 55) {
-    const chance = dist < 30 ? 0.95 : dist < 42 ? 0.6 : 0.25;
-    saved = Math.random() < chance;
+  if (inGoal && dist < 1.2) {
+    saved = Math.random() < (dist < 0.6 ? 0.9 : dist < 0.9 ? 0.5 : 0.2);
   }
   const result = !inGoal ? 'miss' : saved ? 'save' : 'goal';
 
-  shot = { tx, ty, keepSide, keepHigh, fx, fy, start: now, diveAt: now + REACTION, result, resolved: false };
+  shot = { tx, ty, keepSide, high, result, start: performance.now(), resolved: false };
   state = 'shoot';
-  msg = '';
+  setMsg('');
 }
 
-function keeperPose(now) {
-  if (!shot || now < shot.diveAt) {
-    // وقفة طبيعية فيها حركة خفيفة
-    return { x: 180 + Math.sin(now / 500) * 3, y: STAND_Y, a: 0, high: false };
-  }
-  let k = Math.min(1, (now - shot.diveAt) / DIVE_MS);
-  k = 1 - Math.pow(1 - k, 3); // تسارع ثم تباطؤ طبيعي
-  const dir = shot.keepSide - 1; // -1 يسار، 0 وسط، 1 يمين
-  return {
-    x: 180 + (shot.fx - 180) * k,
-    y: STAND_Y + (shot.fy - STAND_Y) * k,
-    a: shot.keepHigh ? 0 : dir * k * 1.1,
-    high: shot.keepHigh
-  };
-}
+function animate(now) {
+  requestAnimationFrame(animate);
 
-function loop(now) {
   if (shot) {
-    const el = now - shot.start;
-    if (!shot.resolved && el >= BALL_MS) {
+    const el = (now - shot.start) / 1000;
+    const flight = 0.8;
+    const k = Math.min(1, el / flight);
+
+    // الكورة: خط مستقيم مع قوس بسيط
+    ball.position.x = THREE.MathUtils.lerp(0, shot.tx, k);
+    ball.position.z = THREE.MathUtils.lerp(spot.z, goalZ, k);
+    ball.position.y = THREE.MathUtils.lerp(0.22, shot.ty, k) + Math.sin(Math.PI * k) * 0.5;
+    ball.scale.setScalar(1 - 0.2 * k);
+
+    // الحارس: تأخير قصير ثم غطسة نحو الجهة
+    const dive = THREE.MathUtils.clamp((el - 0.2) / 0.4, 0, 1);
+    const targetX = shot.keepSide * 2.2;
+    keeper.position.x = THREE.MathUtils.lerp(0, targetX, dive);
+    keeper.rotation.z = -shot.keepSide * 0.9 * dive;
+
+    if (!shot.resolved && el >= flight) {
       shot.resolved = true;
       shots++;
-      if (shot.result === 'goal') { goals++; msg = 'GOAL! ⚽'; }
-      else if (shot.result === 'save') msg = 'تصدّات! 🧤';
-      else msg = 'خارج المرمى';
+      if (shot.result === 'goal') { goals++; setMsg('GOAL! ⚽'); }
+      else if (shot.result === 'save') setMsg('تصدّات! 🧤');
+      else setMsg('خارج المرمى');
     }
-    if (shot.resolved && el >= BALL_MS + AFTER_MS) {
+    if (shot.resolved && el >= flight + 1.3) {
       shot = null;
       if (shots >= 5) {
         state = 'end';
-        msg = `النتيجة: ${goals} / 5`;
-        document.getElementById('again').style.display = 'inline-block';
+        setMsg(`النتيجة: ${goals} / 5`);
+        againBtn.style.display = 'inline-block';
       } else {
-        state = 'aim'; msg = '';
+        state = 'aim';
+        ball.position.copy(spot);
+        ball.scale.setScalar(1);
+        keeper.position.x = 0; keeper.rotation.set(0, 0, 0);
+        setMsg('');
       }
     }
   }
 
-  draw(now);
-  document.getElementById('info').textContent = state === 'end'
+  infoEl.textContent = state === 'end'
     ? `النتيجة النهائية: ${goals} / 5`
     : `الضربة ${Math.min(shots + 1, 5)} من 5 | الأهداف: ${goals}`;
-  requestAnimationFrame(loop);
+
+  renderer.render(scene, camera);
 }
 
-function drawKeeper(p) {
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.rotate(p.a);
-  ctx.fillStyle = '#ffeb3b';
-  ctx.fillRect(-14, -26, 28, 50);                 // الجسم
-  ctx.beginPath(); ctx.arc(0, -34, 9, 0, Math.PI * 2); ctx.fill(); // الراس
-  ctx.strokeStyle = '#ffeb3b'; ctx.lineWidth = 7; ctx.lineCap = 'round';
-  const armY = p.high ? -42 : -12;
-  ctx.beginPath();
-  ctx.moveTo(-14, -18); ctx.lineTo(-34, armY);
-  ctx.moveTo(14, -18);  ctx.lineTo(34, armY);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function draw(now) {
-  // الملعب
-  ctx.fillStyle = '#2e7d32'; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 2;
-  ctx.strokeRect(20, 100, 320, 300);
-
-  // المرمى والشبكة
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 6;
-  ctx.strokeRect(GOAL.x1, GOAL.y1, GOAL.x2 - GOAL.x1, GOAL.y2 - GOAL.y1);
-  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  for (let i = GOAL.x1; i <= GOAL.x2; i += 15) { ctx.beginPath(); ctx.moveTo(i, GOAL.y1); ctx.lineTo(i, GOAL.y2); ctx.stroke(); }
-  for (let j = GOAL.y1; j <= GOAL.y2; j += 15) { ctx.beginPath(); ctx.moveTo(GOAL.x1, j); ctx.lineTo(GOAL.x2, j); ctx.stroke(); }
-
-  // نقطة الضربة
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(SPOT.x, SPOT.y, 3, 0, Math.PI * 2); ctx.fill();
-
-  // الحارس
-  drawKeeper(keeperPose(now));
-
-  // الكورة: قوس طبيعي وتصغر كلما بعدات
-  let bx = SPOT.x, by = SPOT.y, r = 12;
-  if (shot) {
-    const e = Math.min(1, (now - shot.start) / BALL_MS);
-    bx = SPOT.x + (shot.tx - SPOT.x) * e;
-    by = SPOT.y + (shot.ty - SPOT.y) * e - 30 * Math.sin(Math.PI * e);
-    r = 12 - 5 * e;
-  }
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.beginPath(); ctx.ellipse(bx, SPOT.y + 2, r * 0.9, 3, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  // الرسائل
-  if (msg) {
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 28px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(msg, W / 2, 80);
-  }
-  if (state === 'aim' && shots < 5) {
-    ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = '15px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('اضغط فين بغيتي تسدّ', W / 2, 470);
-  }
-}
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
 
 restart();
-requestAnimationFrame(loop);
+requestAnimationFrame(animate);
 </script>
 </body>
 </html>
